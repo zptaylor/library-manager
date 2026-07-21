@@ -595,6 +595,26 @@
                                     </select>
                                     <small class="text-muted">Model downloads automatically on first use</small>
                                 </div>
+                                <div class="mb-2">
+                                    <label class="form-label small mb-1">Whisper Backend Engine</label>
+                                    <select class="form-select form-select-sm bg-dark text-light" name="whisper_backend" id="whisper_backend" onchange="toggleWhisperDevice()">
+                                        <option value="auto" {% if config.whisper_backend == 'auto' or not config.whisper_backend %}selected{% endif %}>Auto-detect (CUDA → DirectML → CPU)</option>
+                                        <option value="faster-whisper" {% if config.whisper_backend == 'faster-whisper' %}selected{% endif %}>faster-whisper (CUDA / CPU)</option>
+                                        <option value="openai-whisper" {% if config.whisper_backend == 'openai-whisper' %}selected{% endif %}>openai-whisper (DirectML / Intel XPU / CUDA / CPU)</option>
+                                    </select>
+                                    <small class="text-muted">faster-whisper supports NVIDIA CUDA only. openai-whisper supports Intel Arc (DirectML), Intel XPU, and NVIDIA.</small>
+                                </div>
+                                <div class="mb-2" id="whisper-device-row">
+                                    <label class="form-label small mb-1">Preferred Device</label>
+                                    <select class="form-select form-select-sm bg-dark text-light" name="whisper_device" id="whisper_device">
+                                        <option value="auto" {% if config.whisper_device == 'auto' or not config.whisper_device %}selected{% endif %}>Auto (try best available)</option>
+                                        <option value="cuda" {% if config.whisper_device == 'cuda' %}selected{% endif %}>CUDA (NVIDIA GPU)</option>
+                                        <option value="dml" {% if config.whisper_device == 'dml' %}selected{% endif %}>DirectML (Intel Arc / AMD on Windows)</option>
+                                        <option value="xpu" {% if config.whisper_device == 'xpu' %}selected{% endif %}>Intel XPU (Intel Arc via oneAPI)</option>
+                                        <option value="cpu" {% if config.whisper_device == 'cpu' %}selected{% endif %}>CPU (no acceleration)</option>
+                                    </select>
+                                    <small class="text-muted">Device preference is used when backend is set to a specific engine. 'Auto' tries accelerators in order.</small>
+                                </div>
                                 <div class="mb-0">
                                     <div class="d-flex justify-content-between align-items-center mb-1">
                                         <label class="form-label small mb-0" for="layer4_openrouter_model">Book ID Model (OpenRouter)</label>
@@ -605,8 +625,9 @@
                                            placeholder="Select or type an OpenRouter model ID">
                                     <small class="text-muted">Requires OpenRouter API key. Uses the same live model list as OpenRouter settings.</small>
                                 </div>
-                                <div class="mt-2">
+                                <div class="mt-2 d-flex align-items-center gap-2 flex-wrap">
                                     <span id="whisper-status" class="badge bg-secondary">Checking whisper status...</span>
+                                    <span id="whisper-details" class="small text-muted"></span>
                                 </div>
                             </div>
                         </div>
@@ -2010,15 +2031,26 @@ function toggleLayer4Settings() {
 
 function checkWhisperStatus() {
     const statusEl = document.getElementById('whisper-status');
+    const detailsEl = document.getElementById('whisper-details');
     if (!statusEl) return;
 
     statusEl.className = 'badge bg-secondary';
     statusEl.innerHTML = '<i class="bi bi-hourglass-split"></i> Checking...';
+    if (detailsEl) detailsEl.textContent = '';
 
     fetch('/api/whisper-status')
         .then(r => r.json())
         .then(data => {
+            let details = [];
             if (data.installed) {
+                const backends = data.backends || {};
+                const devices = data.devices || {};
+                if (backends.faster_whisper) details.push('faster-whisper');
+                if (backends.openai_whisper) details.push('openai-whisper');
+                if (devices.cuda) details.push('CUDA');
+                if (devices.directml) details.push('DirectML');
+                if (devices.intel_xpu) details.push('XPU');
+
                 if (data.model_ready) {
                     statusEl.className = 'badge bg-success';
                     statusEl.innerHTML = '<i class="bi bi-check-circle"></i> Whisper ready (' + data.model + ')';
@@ -2030,10 +2062,14 @@ function checkWhisperStatus() {
                 statusEl.className = 'badge bg-danger';
                 statusEl.innerHTML = '<i class="bi bi-x-circle"></i> Whisper not installed - <a href="#" onclick="installWhisper(); return false;" class="text-white">Install now</a>';
             }
+            if (detailsEl && details.length > 0) {
+                detailsEl.innerHTML = '| Available: ' + details.join(', ');
+            }
         })
         .catch(err => {
             statusEl.className = 'badge bg-danger';
             statusEl.innerHTML = '<i class="bi bi-exclamation-triangle"></i> Error checking status';
+            if (detailsEl) detailsEl.textContent = '';
         });
 }
 
@@ -2058,6 +2094,23 @@ function installWhisper() {
             statusEl.innerHTML = '<i class="bi bi-x-circle"></i> Install failed: ' + err;
         });
 }
+
+function toggleWhisperDevice() {
+    const backend = document.getElementById('whisper_backend').value;
+    const deviceRow = document.getElementById('whisper-device-row');
+    const deviceSelect = document.getElementById('whisper_device');
+    if (backend === 'auto') {
+        deviceRow.style.display = 'none';
+        deviceSelect.value = 'auto';
+    } else {
+        deviceRow.style.display = 'block';
+    }
+}
+
+// Initialize whisper device visibility on page load
+document.addEventListener('DOMContentLoaded', function() {
+    toggleWhisperDevice();
+});
 
 // Custom Naming
 // Issue #96: Added author name format variations

@@ -108,6 +108,8 @@ DEFAULT_CONFIG = {
     "enable_ai_verification": True,       # Layer 3: AI verification (uses configured provider)
     "enable_audio_analysis": False,       # Layer 4: Audio analysis (requires Gemini API key)
     "enable_content_analysis": False,      # Layer 4 sub-option: Content analysis (deeper audio analysis)
+    "whisper_backend": "auto",               # "auto", "faster-whisper", "openai-whisper"
+    "whisper_device": "auto",                # "auto", "cuda", "dml", "xpu", "cpu"
     "use_skaldleita_for_audio": True,      # Use Skaldleita GPU Whisper for audio identification (faster, no rate limits)
     # DEPRECATED: use_bookdb_for_audio - kept for backwards compatibility, use use_skaldleita_for_audio instead
     # Skaldleita Trust Mode - controls how much LM trusts SL audio identification

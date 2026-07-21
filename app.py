@@ -2198,10 +2198,89 @@ def analyze_orphan_audio_file(audio_file, config):
 # Global whisper model cache
 _whisper_model = None
 _whisper_model_name = None
+_whisper_backend = None  # "faster-whisper" or "openai-whisper"
+
+
+def _probe_cuda():
+    """Check if CUDA is available via ctranslate2."""
+    try:
+        import ctranslate2
+        return ctranslate2.get_cuda_device_count() > 0
+    except ImportError:
+        return False
+
+
+def _probe_directml():
+    """Check if DirectML (torch-directml) is available for Intel/AMD GPUs on Windows."""
+    try:
+        import torch_directml
+        return torch_directml.is_available()
+    except ImportError:
+        return False
+
+
+def _probe_intel_xpu():
+    """Check if Intel XPU (intel-extension-for-pytorch) is available for Intel GPUs."""
+    try:
+        import intel_extension_for_pytorch as ipex
+        return ipex.xpu.is_available()
+    except ImportError:
+        return False
+
+
+def _try_faster_whisper(model_name, device="cpu"):
+    """Try to load a faster-whisper model on the given device (cuda or cpu)."""
+    from faster_whisper import WhisperModel
+
+    compute_type = "int8"  # Works on both CPU and GPU
+    if device == "cuda":
+        # int8 works on all CUDA devices including GTX 1080 (compute 6.1)
+        # float16 only works on newer GPUs (compute 7.0+)
+        logger.info(f"[WHISPER] faster-whisper: Using CUDA GPU acceleration")
+    else:
+        logger.info(f"[WHISPER] faster-whisper: Using CPU (model: {model_name})")
+
+    return WhisperModel(model_name, device=device, compute_type=compute_type)
+
+
+def _try_openai_whisper(model_name, device="cpu"):
+    """Try to load an openai-whisper model on the given device (cuda, dml, xpu, cpu).
+
+    openai-whisper uses PyTorch and can leverage DirectML (Intel Arc on Windows)
+    or Intel XPU extensions.
+    """
+    import whisper as openai_whisper
+
+    device_str = device
+    if device == "dml":
+        # DirectML on Windows (Intel Arc, AMD)
+        import torch_directml
+        device_str = str(torch_directml.device())
+        logger.info(f"[WHISPER] openai-whisper: Using DirectML accelerator ({device_str})")
+    elif device == "xpu":
+        # Intel XPU (Intel Arc on Linux, experimental Windows)
+        logger.info(f"[WHISPER] openai-whisper: Using Intel XPU accelerator")
+        device_str = "xpu:0"
+    elif device == "cuda":
+        logger.info(f"[WHISPER] openai-whisper: Using CUDA GPU acceleration")
+    else:
+        logger.info(f"[WHISPER] openai-whisper: Using CPU (model: {model_name})")
+
+    model = openai_whisper.load_model(model_name, device=device_str)
+    return model
 
 
 def get_whisper_model(model_name=None):
-    """Get or create cached faster-whisper model.
+    """Get or create cached whisper model with automatic backend selection.
+
+    Supports multiple backends:
+    - faster-whisper (ctranslate2): CUDA (NVIDIA) or CPU
+    - openai-whisper (PyTorch): CUDA, DirectML (Intel Arc/AMD on Windows),
+      Intel XPU, or CPU
+
+    Backend selection is controlled by config keys:
+    - whisper_backend: "auto" (default), "faster-whisper", or "openai-whisper"
+    - whisper_device: "auto" (default), "cuda", "dml", "xpu", "cpu"
 
     Model sizes and accuracy (WER = Word Error Rate, lower is better):
     - tiny:    ~10% WER, 75MB,  fastest
@@ -2212,54 +2291,149 @@ def get_whisper_model(model_name=None):
 
     For audiobooks with studio quality audio, large-v3 is recommended.
     """
-    global _whisper_model, _whisper_model_name
+    global _whisper_model, _whisper_model_name, _whisper_backend
 
     # Default to large-v3 for best accuracy - audiobooks deserve it
     if model_name is None:
         config = load_config()
         model_name = config.get('whisper_model', 'large-v3')
 
+    # Return cached model if same name
     if _whisper_model is not None and _whisper_model_name == model_name:
         return _whisper_model
 
-    try:
-        from faster_whisper import WhisperModel
-        logger.info(f"[WHISPER] Loading faster-whisper model: {model_name}")
+    config = load_config()
+    backend = config.get('whisper_backend', 'auto')
+    device = config.get('whisper_device', 'auto')
 
-        # Check if CUDA is available for faster processing
-        # Use ctranslate2's built-in detection (faster-whisper's backend)
-        device = "cpu"
-        compute_type = "int8"  # Works on both CPU and GPU
+    logger.info(f"[WHISPER] Loading model '{model_name}' (backend={backend}, device={device})")
 
+    model = None
+    loaded_backend = None
+
+    # --- faster-whisper path ---
+    if backend in ('auto', 'faster-whisper'):
         try:
-            import ctranslate2
-            if ctranslate2.get_cuda_device_count() > 0:
-                device = "cuda"
-                # int8 works on all CUDA devices including GTX 1080 (compute 6.1)
-                # float16 only works on newer GPUs (compute 7.0+)
-                logger.info(f"[WHISPER] Using CUDA GPU acceleration (10x faster)")
-            else:
-                logger.info(f"[WHISPER] Using CPU (no CUDA GPU detected)")
-        except ImportError:
-            logger.info(f"[WHISPER] Using CPU (ctranslate2 not available)")
+            from faster_whisper import WhisperModel
+            _ = WhisperModel  # verify import works
 
-        _whisper_model = WhisperModel(model_name, device=device, compute_type=compute_type)
-        _whisper_model_name = model_name
-        logger.info(f"[WHISPER] Model loaded successfully: {model_name}")
-        return _whisper_model
-    except ImportError:
-        logger.debug("[WHISPER] faster-whisper not installed")
+            if backend == 'faster-whisper':
+                # User explicitly chose faster-whisper — use whatever device they set
+                dev = device if device != 'auto' else 'cpu'
+                if dev == 'cuda' and not _probe_cuda():
+                    logger.warning("[WHISPER] CUDA requested but no NVIDIA GPU detected, falling back to CPU")
+                    dev = 'cpu'
+                model = _try_faster_whisper(model_name, dev)
+                loaded_backend = 'faster-whisper'
+            elif backend == 'auto':
+                # Auto mode: try GPU accelerators first, CPU last
+                if device in ('auto', 'cuda'):
+                    # 1a. faster-whisper CUDA (fastest NVIDIA path)
+                    if _probe_cuda():
+                        try:
+                            model = _try_faster_whisper(model_name, 'cuda')
+                            loaded_backend = 'faster-whisper'
+                        except Exception as e:
+                            logger.warning(f"[WHISPER] faster-whisper CUDA failed: {e}")
+                # Don't fall back to faster-whisper CPU yet — let openai-whisper
+                # try GPU accelerators (DirectML, Intel XPU) first.
+                # faster-whisper CPU will be tried later as a last resort.
+        except ImportError:
+            logger.debug("[WHISPER] faster-whisper not installed")
+        except Exception as e:
+            logger.warning(f"[WHISPER] faster-whisper error: {e}")
+
+    # --- openai-whisper path (DirectML / Intel XPU / CUDA / CPU) ---
+    if model is None and backend in ('auto', 'openai-whisper'):
+        try:
+            import whisper as openai_whisper
+            _ = openai_whisper.load_model  # verify import works
+
+            if backend == 'openai-whisper':
+                # User explicitly chose openai-whisper
+                dev = device if device != 'auto' else 'cpu'
+                model = _try_openai_whisper(model_name, dev)
+                loaded_backend = 'openai-whisper'
+            elif backend == 'auto' and model is None:
+                # Auto: try accelerators in order of preference
+                # 1. DirectML (Intel Arc, AMD on Windows)
+                if device in ('auto', 'dml'):
+                    if _probe_directml():
+                        try:
+                            model = _try_openai_whisper(model_name, 'dml')
+                            loaded_backend = 'openai-whisper'
+                        except Exception as e:
+                            logger.warning(f"[WHISPER] openai-whisper DirectML failed: {e}")
+                # 2. Intel XPU
+                if model is None and device in ('auto', 'xpu'):
+                    if _probe_intel_xpu():
+                        try:
+                            model = _try_openai_whisper(model_name, 'xpu')
+                            loaded_backend = 'openai-whisper'
+                        except Exception as e:
+                            logger.warning(f"[WHISPER] openai-whisper Intel XPU failed: {e}")
+                # 3. CUDA (via PyTorch, if faster-whisper didn't already try)
+                if model is None and device in ('auto', 'cuda'):
+                    try:
+                        import torch
+                        if torch.cuda.is_available():
+                            model = _try_openai_whisper(model_name, 'cuda')
+                            loaded_backend = 'openai-whisper'
+                    except Exception as e:
+                        logger.warning(f"[WHISPER] openai-whisper CUDA failed: {e}")
+                # 4. CPU fallback for openai-whisper
+                if model is None and device in ('auto', 'cpu'):
+                    try:
+                        model = _try_openai_whisper(model_name, 'cpu')
+                        loaded_backend = 'openai-whisper'
+                    except Exception as e:
+                        logger.warning(f"[WHISPER] openai-whisper CPU failed: {e}")
+        except ImportError:
+            logger.debug("[WHISPER] openai-whisper not installed")
+        except Exception as e:
+            logger.warning(f"[WHISPER] openai-whisper error: {e}")
+
+    # --- Fallback: CPU as last resort ---
+    if model is None and backend == 'auto':
+        # Try faster-whisper CPU first (lighter dependencies)
+        try:
+            from faster_whisper import WhisperModel
+            model = _try_faster_whisper(model_name, 'cpu')
+            loaded_backend = 'faster-whisper'
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.warning(f"[WHISPER] faster-whisper CPU fallback failed: {e}")
+        if model is None:
+            try:
+                import whisper as _ow_fb
+                model = _try_openai_whisper(model_name, 'cpu')
+                loaded_backend = 'openai-whisper'
+            except ImportError:
+                pass
+            except Exception as e:
+                logger.warning(f"[WHISPER] openai-whisper CPU fallback failed: {e}")
+
+    if model is None:
+        logger.error("[WHISPER] No whisper backend could be loaded")
         return None
-    except Exception as e:
-        logger.warning(f"[WHISPER] Failed to load whisper model: {e}")
-        return None
+
+    _whisper_model = model
+    _whisper_model_name = model_name
+    _whisper_backend = loaded_backend
+    logger.info(f"[WHISPER] Model '{model_name}' loaded with backend '{loaded_backend}'")
+    return model
 
 
 def transcribe_with_whisper(audio_file, config):
     """
-    Transcribe audio using local faster-whisper model.
+    Transcribe audio using the locally loaded whisper model.
+    Supports both faster-whisper and openai-whisper backends transparently.
+
     Returns transcribed text or None on failure.
     """
+    global _whisper_backend
+
     model_name = config.get('whisper_model', 'base')  # tiny, base, small, medium, large-v3
     model = get_whisper_model(model_name)
 
@@ -2267,18 +2441,24 @@ def transcribe_with_whisper(audio_file, config):
         return None
 
     try:
-        logger.debug(f"[LAYER 4] Transcribing with whisper: {audio_file}")
-        segments, info = model.transcribe(audio_file, beam_size=5)
+        logger.debug(f"[LAYER 4] Transcribing with whisper ({_whisper_backend}): {audio_file}")
 
-        # Collect all text
-        text_parts = []
-        for segment in segments:
-            text_parts.append(segment.text)
-
-        transcript = ' '.join(text_parts).strip()
+        if _whisper_backend == 'faster-whisper':
+            # faster-whisper API: returns (segments, info)
+            segments, info = model.transcribe(audio_file, beam_size=5)
+            text_parts = []
+            for segment in segments:
+                text_parts.append(segment.text)
+            transcript = ' '.join(text_parts).strip()
+            lang = info.language
+        else:
+            # openai-whisper API: returns dict with "text" and "language"
+            result = model.transcribe(audio_file)
+            transcript = result.get("text", "").strip()
+            lang = result.get("language", "unknown")
 
         if transcript:
-            logger.info(f"[LAYER 4] Whisper transcribed {len(transcript)} chars, language: {info.language}")
+            logger.info(f"[LAYER 4] Whisper ({_whisper_backend}) transcribed {len(transcript)} chars, language: {lang}")
             return transcript
         else:
             logger.warning("[LAYER 4] Whisper produced empty transcript")
@@ -7336,6 +7516,8 @@ def settings_page():
         config['enable_audio_analysis'] = 'enable_audio_analysis' in request.form
         config['enable_content_analysis'] = 'enable_content_analysis' in request.form  # Issue #65: Layer 4
         config['whisper_model'] = request.form.get('whisper_model', 'base')  # Issue #77: was missing
+        config['whisper_backend'] = request.form.get('whisper_backend', 'auto')
+        config['whisper_device'] = request.form.get('whisper_device', 'auto')
         config['layer4_openrouter_model'] = request.form.get('layer4_openrouter_model', '').strip()
         # Handle both old and new config names for backwards compatibility
         use_sl = 'use_skaldleita_for_audio' in request.form or 'use_bookdb_for_audio' in request.form
@@ -7585,32 +7767,56 @@ def api_scan_status():
 
 @app.route('/api/whisper-status', methods=['GET'])
 def api_whisper_status():
-    """Check if faster-whisper is installed and model is ready."""
+    """Check which whisper backends are available and model status."""
     config = load_config()
     model_name = config.get('whisper_model', 'base')
+    configured_backend = config.get('whisper_backend', 'auto')
+    configured_device = config.get('whisper_device', 'auto')
 
-    # Check if faster-whisper is installed
+    # Check available backends
+    faster_whisper_available = False
+    openai_whisper_available = False
     try:
         import faster_whisper
-        installed = True
+        faster_whisper_available = True
     except ImportError:
-        installed = False
-        return jsonify({
-            'installed': False,
-            'model': model_name,
-            'model_ready': False
-        })
+        pass
+    try:
+        import whisper
+        openai_whisper_available = True
+    except ImportError:
+        pass
 
-    # Check if model is downloaded (check HuggingFace cache)
+    # Detect available devices
+    has_cuda = _probe_cuda()
+    has_directml = _probe_directml()
+    has_intel_xpu = _probe_intel_xpu()
+
+    # Check if model is downloaded (in HuggingFace cache)
     import os
     cache_dir = os.path.expanduser("~/.cache/huggingface/hub")
     model_dir = f"models--Systran--faster-whisper-{model_name}"
-    model_ready = os.path.isdir(os.path.join(cache_dir, model_dir))
+    fw_model_ready = os.path.isdir(os.path.join(cache_dir, model_dir))
+
+    # Also check openai-whisper cache
+    ow_cache_dir = os.path.expanduser("~/.cache/whisper")
+    ow_model_ready = os.path.isdir(os.path.join(ow_cache_dir, model_name + ".pt")) if os.path.isdir(ow_cache_dir) else False
 
     return jsonify({
-        'installed': installed,
+        'installed': faster_whisper_available or openai_whisper_available,
         'model': model_name,
-        'model_ready': model_ready
+        'model_ready': fw_model_ready or ow_model_ready,
+        'configured_backend': configured_backend,
+        'configured_device': configured_device,
+        'backends': {
+            'faster_whisper': faster_whisper_available,
+            'openai_whisper': openai_whisper_available,
+        },
+        'devices': {
+            'cuda': has_cuda,
+            'directml': has_directml,
+            'intel_xpu': has_intel_xpu,
+        }
     })
 
 
