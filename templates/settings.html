@@ -678,7 +678,7 @@
                             </div>
 
                             <!-- Hidden input for form submission -->
-                            <input type="hidden" name="pipeline_order" id="pipeline_order_input" value="{{ pipeline_order | tojson }}">
+                            <input type="hidden" name="pipeline_order" id="pipeline_order_input" value='{{ pipeline_order | tojson }}'>
 
                             <div class="mt-2">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetPipelineOrder()">
@@ -1643,6 +1643,7 @@ document.addEventListener('DOMContentLoaded', function() {
     toggleLayer4Settings();
     updateNamingPreview();
     refreshLogs();
+    setTimeout(updatePipelineOrderInput, 0);  // Ensure hidden input has correct JSON value
 });
 
 function dismissHowItWorks() {
