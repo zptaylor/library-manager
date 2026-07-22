@@ -1,0 +1,2 @@
+[permissions]
+allow = ["explore", "research", "Bash(cd \"C:\\Users\\Ms\\library-manager\" && python -c \"import ast; ast.parse(open('app.py', encoding='utf-8').read()); print('Syntax OK')\")", "Bash(cd \"C:\\Users\\Ms\\library-manager\" && py -3 -c \"import ast; ast.parse(open('app.py', encoding='utf-8').read()); print('Syntax OK')\" 2>&1 || python3 -c \"import ast; ast.parse(open('app.py', encoding='utf-8').read()); print('Syntax OK')\" 2>&1 || echo \"No python found, checking paths...\" && where python 2>&1 || where py 2>&1)", "Edit"]
