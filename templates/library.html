@@ -127,7 +127,19 @@
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center py-2">
         <span><i class="bi bi-collection"></i> <span id="showing-label">Library Items</span></span>
-        <small class="text-muted"><span id="item-count">0</span> items</small>
+        <div class="d-flex align-items-center gap-3">
+            <small class="text-muted"><span id="item-count">0</span> items</small>
+            <div class="d-flex align-items-center gap-1">
+                <small class="text-muted">Refresh:</small>
+                <select id="refresh-rate" class="form-select form-select-sm bg-dark text-light border-secondary" style="width: auto; cursor: pointer;" onchange="changeRefreshRate(this.value)">
+                    <option value="0" {{ 'selected' if config.get('refresh_rate', 10000) == 0 else '' }}>Off</option>
+                    <option value="5000" {{ 'selected' if config.get('refresh_rate', 10000) == 5000 else '' }}>5s</option>
+                    <option value="10000" {{ 'selected' if config.get('refresh_rate', 10000) == 10000 else '' }}>10s</option>
+                    <option value="30000" {{ 'selected' if config.get('refresh_rate', 10000) == 30000 else '' }}>30s</option>
+                    <option value="60000" {{ 'selected' if config.get('refresh_rate', 10000) == 60000 else '' }}>60s</option>
+                </select>
+            </div>
+        </div>
     </div>
     <div class="card-body p-0" style="max-height: 600px; overflow-y: auto;">
         <table class="table table-sm mb-0">
@@ -286,6 +298,7 @@ let currentSort = '';
 let currentSortDir = 'asc';
 let libraryData = null;
 let skipConfirmations = {{ 'true' if config.get('skip_confirmations') else 'false' }};
+let refreshRate = {{ config.get('refresh_rate', 10000) }};
 let isProcessing = false;
 let suppressProcessingWarning = false;
 
@@ -1076,12 +1089,33 @@ function quickOrganize(authorPath, title, files) {
     });
 }
 
-// Auto-refresh every 10 seconds
-setInterval(() => {
-    if (!document.hidden) {
-        loadLibrary();
+// ===== REFRESH RATE CONTROL =====
+let refreshTimer = null;
+
+function changeRefreshRate(valueMs) {
+    const ms = parseInt(valueMs, 10);
+    if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = null;
     }
-}, 10000);
+    if (ms > 0) {
+        refreshTimer = setInterval(() => {
+            if (!document.hidden) {
+                loadLibrary();
+            }
+        }, ms);
+    }
+    // Persist to server config
+    fetch('/api/settings/refresh_rate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({value: ms})
+    });
+}
+
+// Start with saved refresh rate from config
+changeRefreshRate(refreshRate);
+document.getElementById('refresh-rate').value = refreshRate;
 
 // ===== EDIT BOOK FUNCTIONS =====
 let editBookModal = null;

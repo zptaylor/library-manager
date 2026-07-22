@@ -127,6 +127,7 @@ DEFAULT_CONFIG = {
     "profile_confidence_threshold": 85,   # Minimum confidence to skip remaining layers (0-100)
     "multibook_ai_fallback": True,         # Use AI for ambiguous chapter/multibook detection
     "skip_confirmations": False,           # Skip confirmation dialogs in Library view for faster workflow
+    "refresh_rate": 10000,                 # Library table auto-refresh interval in ms (0=off)
     # Anonymous error reporting - helps improve the app
     "anonymous_error_reporting": False,    # Opt-in: send anonymous error reports to help fix bugs
     "error_reporting_include_titles": True, # Include book title/author ONLY when they caused the error
