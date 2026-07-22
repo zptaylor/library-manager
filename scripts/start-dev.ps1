@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Start Library Manager in a local Docker container (development mode).
 .DESCRIPTION
@@ -31,7 +31,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         Write-Error "Docker daemon is not running. Please start Docker Desktop and try again."
         exit 1
     }
-    Write-Host "✓ Docker is running ($($result.Trim()))" -ForegroundColor Green
+    Write-Host "âœ“ Docker is running ($($result.Trim()))" -ForegroundColor Green
 }
 
 # --- Get audiobooks path ---
@@ -53,12 +53,12 @@ $AudiobooksPath = Resolve-Path $AudiobooksPath
 $DataDir = Join-Path $ROOT_DIR "data"
 if (-not (Test-Path $DataDir)) {
     New-Item -ItemType Directory -Path $DataDir | Out-Null
-    Write-Host "✓ Created data directory: $DataDir" -ForegroundColor Green
+    Write-Host "âœ“ Created data directory: $DataDir" -ForegroundColor Green
 }
 
 # --- Build image ---
 Write-Host ""
-Write-Host "═══ Building Docker image (library-manager:dev) ═══" -ForegroundColor Cyan
+Write-Host "â•â•â• Building Docker image (library-manager:dev) â•â•â•" -ForegroundColor Cyan
 Write-Host ""
 
 docker build -t library-manager:dev "$ROOT_DIR"
@@ -76,9 +76,9 @@ if ($old) {
 
 # --- Run container ---
 Write-Host ""
-Write-Host "═══ Starting container ═══" -ForegroundColor Cyan
-Write-Host "  Audiobooks: $AudiobooksPath  →  /audiobooks" -ForegroundColor Gray
-Write-Host "  Data:        $DataDir  →  /data" -ForegroundColor Gray
+Write-Host "â•â•â• Starting container â•â•â•" -ForegroundColor Cyan
+Write-Host "  Audiobooks: $AudiobooksPath  â†’  /audiobooks" -ForegroundColor Gray
+Write-Host "  Data:        $DataDir  â†’  /data" -ForegroundColor Gray
 Write-Host "  Web UI:      http://localhost:5757" -ForegroundColor Gray
 Write-Host "  Press Ctrl+C to stop." -ForegroundColor Gray
 Write-Host ""
