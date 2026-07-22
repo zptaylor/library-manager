@@ -10482,6 +10482,19 @@ def api_skip_confirmations():
     return jsonify({'success': True, 'value': value})
 
 
+@app.route('/api/settings/refresh_rate', methods=['POST'])
+def api_refresh_rate():
+    """Update the library auto-refresh interval."""
+    data = request.json
+    value = int(data.get('value', 10000))
+
+    config = load_config()
+    config['refresh_rate'] = value
+    save_config(config)
+
+    return jsonify({'success': True, 'value': value})
+
+
 @app.route('/api/version')
 def api_version():
     """Return current app version."""
