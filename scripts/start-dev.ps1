@@ -38,16 +38,15 @@ try {
 
 # --- Get audiobooks path ---
 if (-not $AudiobooksPath) {
-    Write-Host ""
-    Write-Host "Enter the full path to your audiobooks folder (e.g. D:\Media\Audiobooks):" -ForegroundColor Cyan
-    $AudiobooksPath = Read-Host "Path"
+    $AudiobooksPath = Join-Path $ROOT_DIR "tmp" "Audiobooks"
+    Write-Host "Using default audiobooks path: $AudiobooksPath" -ForegroundColor Cyan
 }
 
 $AudiobooksPath = $AudiobooksPath.Trim('"').Trim("'").Trim()
 
 if (-not (Test-Path $AudiobooksPath -PathType Container)) {
-    Write-Error "Path '$AudiobooksPath' does not exist or is not a directory."
-    exit 1
+    Write-Host "Creating audiobooks directory: $AudiobooksPath" -ForegroundColor Yellow
+    New-Item -ItemType Directory -Path $AudiobooksPath -Force | Out-Null
 }
 
 $AudiobooksPath = Resolve-Path $AudiobooksPath

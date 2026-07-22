@@ -29,6 +29,9 @@ ENV/
 *.swo
 *~
 
+# Local dev directory
+tmp/
+
 # OS
 .DS_Store
 Thumbs.db
