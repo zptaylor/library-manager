@@ -25,15 +25,13 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-try {
-    $dockerInfo = docker info --format "{{.OperatingSystem}}" 2>&1 | Out-String
-    if (-not $dockerInfo) {
-        throw "Docker daemon not running"
+& {
+    $result = docker info --format "{{.OperatingSystem}}" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $result) {
+        Write-Error "Docker daemon is not running. Please start Docker Desktop and try again."
+        exit 1
     }
-    Write-Host "✓ Docker is running ($($dockerInfo.Trim()))" -ForegroundColor Green
-} catch {
-    Write-Error "Docker daemon is not running. Please start Docker Desktop and try again."
-    exit 1
+    Write-Host "✓ Docker is running ($($result.Trim()))" -ForegroundColor Green
 }
 
 # --- Get audiobooks path ---
